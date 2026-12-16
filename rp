@@ -1,0 +1,347 @@
+from airflow.operators.python import PythonOperator,BranchPythonOperator
+from airflow.utils.trigger_rule import TriggerRule
+from airflow.operators.empty import EmptyOperator
+from airflow import DAG
+from datetime import datetime
+from utils.bootstrap import bootstrap_process_group
+from constants.process import Process
+from utils.wrapper_util import stage_wrapper
+from utils.process_run_util import end_process_success, fail_process_run
+from constants.assets import SB_REPORT_ASSET
+from utils.shortcircuit_util import generic_shortcircuit_operator
+from utils.xcom_util import get_process_run_id,get_etl_date,get_run_id
+from utils.kafka_util import send_kafka_event
+from utils.process_run_stage_util import insert_stage
+from airflow.providers.common.sql.sensors.sql import SqlSensor
+from airflow.exceptions import AirflowException
+from utils.common_util import get_branch_codes,update_etl_date_in_db,unmapped_cgl
+from airflow.providers.cncf.kubernetes.operators.spark_kubernetes import SparkKubernetesOperator
+from constants.connections import ORACLE_CONN_ID,HDFS_CONN_ID
+from airflow.providers.apache.hdfs.sensors.web_hdfs import WebHdfsSensor
+from utils.spark_util import spark_stage
+from utils.common_util import check_month_end
+from airflow.operators.python import ShortCircuitOperator
+from utils.common_util import get_branch_codes,update_etl_date_in_db,get_distinct_branches_by_date
+
+
+REPORT_BUILDER_SINGLE_TOPIC = "report-builder.single-mode.trigger"
+REPORT_BUILDER_BATCH_TOPIC = "report-builder.batch-mode.trigger"
+NWSA_VARIANCE_SINGLE_TOPIC= "nwsa-variance-report.trigger"
+TB_ASCII_TOPIC = "ascii.report-generation.trigger"
+DEFAULT_PAYLOAD = {
+    "executionMode": "PARALLEL",
+    "batchSize": 500,
+    "parallelThreads": 60,
+    "outputFormats": ["pdf", "xlsx", "txt"]
+}
+REPORT_CONFIG = {
+    "nwsa_report": {
+        "single_topic": REPORT_BUILDER_SINGLE_TOPIC,
+        "batch_topic": REPORT_BUILDER_BATCH_TOPIC,
+        "template_id": "1115",
+        "report_id":"nwsa_report",
+        "single_variant": "DATE_WISE",
+        "batch_variant": "BRANCH_AND_DATE_WISE"
+    },
+    "ysa_report": {
+        "single_topic": REPORT_BUILDER_SINGLE_TOPIC,
+        "batch_topic": REPORT_BUILDER_BATCH_TOPIC,
+        "template_id": "2020",
+        "report_id":"ysa_report",
+        "single_variant": "SUMMARY",
+        "batch_variant": "DETAIL_BATCH"
+    }
+}
+
+
+def handle_db_sensor(first_cell, **context):
+    if first_cell:
+        if first_cell == 2:
+            return True
+        if first_cell == 3:
+            raise AirflowException("Report generation failed in DB.")
+    return False
+
+def generate_db_sensor(stage_id, **context):
+    return SqlSensor(
+        task_id=f"report_{stage_id}_sensor",
+        conn_id=ORACLE_CONN_ID,
+        poke_interval=30,
+        success=handle_db_sensor,
+        timeout=10800,
+        mode="reschedule",
+        sql=(
+            "SELECT status FROM process_run_stage WHERE process_run_id = "
+            "{{ ti.xcom_pull(task_ids='bootstrap_process.resolve_process_run_id', key='process_context')['process_run_id'] }} "
+            f"AND stage_id = '{stage_id}'"
+        ),
+    )   
+
+
+def resolve_branches(**context):
+    """Queries distinct branches once and auto-pushes to XCom via return value."""
+    etl_date = get_etl_date(
+        context=context,
+        task_id='bootstrap_process.resolve_process_run_id'
+    )
+    if etl_date is not None:
+        etl_date = etl_date.strftime('%d-%m-%Y')
+
+    branch_list = get_distinct_branches_by_date(etl_date)
+    print(f"Resolved {len(branch_list)} branches for {etl_date}")
+    return branch_list  # ← auto-pushed to XCom as 'return_value'
+
+
+def generate_hdfs_sensor(report_name, report_path):
+    _etl = ("ti.xcom_pull(task_ids='bootstrap_process.resolve_process_run_id', "
+            "key='process_context')['etl_date']")
+
+    # These are LITERAL strings — Airflow's Jinja renders them at execution time
+    _dir_date  = "{{ " + _etl + ".strftime('%Y-%m-%d') }}"
+    _file_date = "{{ " + _etl + ".strftime('%Y%m%d') }}"
+    _ddmmYYYY  = "{{ " + _etl + ".strftime('%d%m%Y') }}"
+
+    report_path = report_path.replace("YYYYMMDD", _file_date)
+    report_path = report_path.replace("DDMMYYYY", _ddmmYYYY)
+
+    return WebHdfsSensor(
+        task_id=f"wait_for_{report_name}_file",
+        filepath="/reports/" + _dir_date + "/" + report_path,
+        webhdfs_conn_id=HDFS_CONN_ID,
+        poke_interval=30,
+        timeout=600,
+    )   
+      
+
+
+def send_report_gen_kafka_event(report_id,stage,type,**context):
+    
+    ti = context['ti']
+    process_run_id = get_process_run_id(context=context,task_id='bootstrap_process.resolve_process_run_id')
+    run_id = get_run_id(context=context,task_id='bootstrap_process.resolve_process_run_id')
+    etl_date = get_etl_date(context=context,task_id='bootstrap_process.resolve_process_run_id')
+    insert_stage(process_run_id,stage,"Starting NWSA",context=context)
+    if etl_date is not None:
+        etl_date = etl_date.strftime('%Y-%m-%d')
+    else:
+        raise ValueError("ETL Date Not available")
+    if type=="single":
+        single_mode_message ={
+                "processRunId": process_run_id,
+                "stageId": stage,
+                "runId": run_id,
+                "payload": {
+                    "reportId": report_id,
+                    "variantCode": "DATE_WISE",
+                    "params": {
+                        "balanceDate": etl_date
+                    }
+                }
+            }
+        print(single_mode_message)
+        send_kafka_event(single_mode_message,REPORT_BUILDER_SINGLE_TOPIC)
+    
+    
+    elif type=="variance":
+        
+        variance_message = {
+            
+            
+            "processRunId": process_run_id,
+                "stageId": stage,
+                "runId": run_id,
+            "payload": {
+                "today":etl_date 
+                
+            }
+
+        }
+        print(variance_message)
+        send_kafka_event(variance_message,NWSA_VARIANCE_SINGLE_TOPIC)
+    
+    elif type=="tb_ascii":
+        
+        tb_ascii_message =  {
+                "processRunId" : process_run_id,
+                "runId": run_id,
+                "stageId": stage,
+                "reportType": "TB_ASCII",
+                "payload": {
+                    "reportIds": [report_id],
+                    "balanceDate": etl_date,
+                    "generationOptions": ["TB_ASCII","TB_ASCII_REPORT"],
+                    "branchCodes": ["xxxx"]
+                }
+                    }
+        print(tb_ascii_message)
+        send_kafka_event(tb_ascii_message,TB_ASCII_TOPIC)
+       
+            
+    else:
+        branch_list = ti.xcom_pull(task_ids='resolve_branches', key='return_value') 
+        if branch_list is None:
+            raise ValueError("Branch list not found in XCom")   
+        batch_message ={
+        "processRunId": process_run_id,
+        "stageId":stage,
+        "runId": run_id,
+        "payload": {
+            "variantCode": "BRANCH_AND_DATE_WISE",
+            "reportId":report_id,
+            "commonParams": {
+                "balanceDate": etl_date
+            },
+            "varyingDimension": {
+                "paramName": "branchCode",
+                "values": branch_list
+            },
+            "executionMode": "PARALLEL",
+            "batchSize": 500,
+            "parallelThreads": 60,
+            "outputFormats": [
+                "pdf",
+                "xlsx",
+                        "txt"
+            ]
+        }
+        }
+        print(batch_message)
+        send_kafka_event(batch_message,REPORT_BUILDER_BATCH_TOPIC)    
+    
+
+def generate_report(report_id,stage_id,type):
+    return PythonOperator(
+       task_id=f"report_generation_{report_id}_{type}",
+       python_callable = send_report_gen_kafka_event,
+       op_kwargs={"report_id":report_id,"stage":stage_id,"type":type}
+   )
+
+
+with DAG(
+    dag_id="report_generation_dag",
+    start_date=datetime(2024, 1, 1),
+    catchup=False
+) as dag:
+    bootstrap = bootstrap_process_group(dag=dag, process_id=Process.REPORT_GENERATION_PIPELINE)
+    
+    check_cgl_mappings = BranchPythonOperator(
+        task_id='check_cgl_mappings',
+        python_callable=unmapped_cgl
+    )
+    
+    month_end_check = ShortCircuitOperator(
+        task_id='check_month_end',
+        python_callable=check_month_end
+    )
+    
+    resolve_branches_task = PythonOperator(
+            task_id="resolve_branches",
+            python_callable=resolve_branches
+        )
+    
+    
+    
+    start_report_generation = EmptyOperator(task_id="start_report_generation")
+    
+    report_gen_nwsa_single = generate_report("nwsa_report","nwsa_generation_single","single")
+
+    single_nwsa_sensor = generate_db_sensor("nwsa_generation_single")
+    
+    report_gen_ysa = generate_report("ysa_report","ysa_generation_single","single")
+    
+    single_ysa_sensor = generate_db_sensor("ysa_generation_single")
+    
+    report_gen_pnl = generate_report("pnl_report","pnl_generation_single","single")
+    
+    single_pnl_sensor = generate_db_sensor("pnl_generation_single")
+    
+    report_gen_variance = generate_report("variance_report","nwsa_variance_generation_single","variance")
+    
+    single_nwsa_variance_sensor = generate_db_sensor("nwsa_variance_generation_single")
+    
+    report_gen_tb_nwsa = generate_report("nwsa_report","nwsa_tb_generation","tb_ascii")
+    
+    report_gen_tb_ysa = generate_report("ysa_report","ysa_tb_generation","tb_ascii")
+    
+    report_gen_tb_pnl = generate_report("pnl_report","pnl_tb_generation","tb_ascii")
+    
+    report_gen_nwsa_branchwise=generate_report("nwsa_report","nwsa_branchwise_report_generation")
+    
+    report_gen_ysa_branchwise=generate_report("ysa_report","ysa_branchwise_report_generation")
+    
+    report_gen_pnl_branchwise=generate_report("pnl_report","pnl_branchwise_report_generation")
+    
+    
+    
+    
+    
+    
+    tb_ascii_nwsa_hdfs_sensor = generate_hdfs_sensor("tb_ascii_nwsa","tb_ascii_files/nwsa_report/xxxx.TBNWSA.YYYYMMDD")
+    tb_ascii_pnl_hdfs_sensor = generate_hdfs_sensor("tb_ascii_pnl","tb_ascii_files/pnl_report/xxxx.TBP.YYYYMMDD")
+    tb_ascii_ysa_hdfs_sensor = generate_hdfs_sensor("tb_ascii_ysa","tb_ascii_files/ysa_report/xxxx.TBY.YYYYMMDD")
+    tb_ascii_report_nwsa_hdfs_sensor = generate_hdfs_sensor("tb_ascii_report_nwsa","tb_ascii_report_files/nwsa_report/xxxx.TBNWSA.YYYYMMDD_report.csv")
+    tb_ascii_report_pnl_hdfs_sensor = generate_hdfs_sensor("tb_ascii_report_pnl","tb_ascii_report_files/pnl_report/xxxx.TBP.YYYYMMDD_report.csv")
+    tb_ascii_report_ysa_hdfs_sensor = generate_hdfs_sensor("tb_ascii_report_ysa","tb_ascii_report_files/ysa_report/xxxx.TBY.YYYYMMDD_report.csv")
+    
+    
+    update_etl_date = PythonOperator(
+    task_id='update_fincore_etl_date',
+    python_callable=update_etl_date_in_db,
+    trigger_rule=TriggerRule.ALL_SUCCESS)
+    
+    mark_process_failure = PythonOperator(
+        task_id="end_process_failure",
+        python_callable=fail_process_run,
+        trigger_rule=TriggerRule.ONE_FAILED,
+        )
+    mark_process_success = PythonOperator(
+        task_id="end_process_success",
+        python_callable=end_process_success,
+        trigger_rule=TriggerRule.NONE_FAILED,
+        outlets = [SB_REPORT_ASSET]
+    )
+    
+    
+    run_glif_average_spark = spark_stage(dag, "gl_average_operator", "GL_BALANCE_AVERAGE.py",
+    driver_cores=7, driver_memory="16g", executor_cores=7, executor_memory="16g",
+    spark_conf={"spark.dynamicAllocation.maxExecutors": "7"})
+    
+    run_transaction_wise_spark = spark_stage(dag, "Transaction_wise_operator", "Transactions_wise.py",
+    driver_cores=5, driver_memory="6g", executor_cores=7, executor_memory="6g",
+    spark_conf={"spark.dynamicAllocation.maxExecutors": "7"})
+    
+    run_product_wise_spark = spark_stage(dag, "product_wise_operator", "Product_wise.py",
+    driver_cores=5, driver_memory="6g", executor_cores=7, executor_memory="6g",
+    spark_conf={"spark.dynamicAllocation.maxExecutors": "7"})
+    
+    
+    
+    bootstrap >> check_cgl_mappings >>  [mark_process_failure,start_report_generation]
+    start_report_generation >> [report_gen_nwsa_single ,report_gen_ysa , report_gen_pnl , run_glif_average_spark , run_product_wise_spark , run_transaction_wise_spark ,report_gen_tb_nwsa,report_gen_tb_ysa,report_gen_tb_pnl ]
+    report_gen_nwsa_single >> single_nwsa_sensor >> report_gen_variance >> single_nwsa_variance_sensor
+    report_gen_ysa >> single_ysa_sensor
+    report_gen_pnl >> single_pnl_sensor
+    
+    
+    
+    start_report_generation >> resolve_branches_task >> [report_gen_nwsa_branchwise,check_month_end]
+    
+    check_month_end >> [report_gen_pnl_branchwise,report_gen_ysa_branchwise]
+    
+    
+    
+    
+    
+    report_gen_tb_nwsa >> [tb_ascii_nwsa_hdfs_sensor , tb_ascii_report_nwsa_hdfs_sensor]
+    report_gen_tb_ysa >> [tb_ascii_ysa_hdfs_sensor,tb_ascii_report_ysa_hdfs_sensor]
+    report_gen_tb_pnl >> [tb_ascii_pnl_hdfs_sensor , tb_ascii_report_pnl_hdfs_sensor ]
+    
+    
+    
+    
+    [single_nwsa_sensor,single_ysa_sensor,single_pnl_sensor,single_nwsa_variance_sensor , run_glif_average_spark.stage_success ,  run_product_wise_spark.stage_success ,run_transaction_wise_spark.stage_success]  >> update_etl_date >> mark_process_success
+    [single_nwsa_sensor,single_ysa_sensor,single_pnl_sensor,single_nwsa_variance_sensor , run_glif_average_spark.stage_failure , run_product_wise_spark.stage_failure , run_transaction_wise_spark.stage_failure] >> mark_process_failure
+
+    
+ 
+  
