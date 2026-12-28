@@ -1,0 +1,356 @@
+[
+    {
+        "stage": "nwsa_branch",
+        "type": "batch",
+        "report_id": "nwsa_report",
+        "level": "branch",
+        "when": "daily"
+    },
+    {
+        "stage": "nwsa_cwp_branch",
+        "type": "ascii",
+        "ascii_id": "101",
+        "level": "branch",
+        "when": "daily",
+        "after": "nwsa_branch"
+    },
+    {
+        "stage": "nwsa_wk_branch",
+        "type": "ascii",
+        "ascii_id": "102",
+        "level": "branch",
+        "when": "daily",
+        "after": "nwsa_branch"
+    },
+    {
+        "stage": "nwsa_tb_report_and_tb_ascii_branch",
+        "type": "tb",
+        "report_id": "nwsa_report",
+        "options": [
+            "TB_ASCII",
+            "TB_ASCII_REPORT"
+        ],
+        "level": "branch",
+        "when": "daily"
+    },
+    {
+        "stage": "f1_int_cap_branch",
+        "type": "single",
+        "report_id": "int_cap",
+        "level": "branch",
+        "when": "daily"
+    },
+    {
+        "stage": "ysa_branch",
+        "type": "batch",
+        "report_id": "ysa_report",
+        
+        "level": "branch",
+        "when": "month_end"
+    },
+    {
+        "stage": "ysa_ascii_branch",
+        "type": "ascii",
+        "ascii_id": "103",
+        "level": "branch",
+        "when": "month_end",
+        "after": "ysa_branch"
+    },
+    {
+        "stage": "ysa_tb_report_and_tb_ascii_branch",
+        "type": "tb",
+        "report_id": "ysa_report",
+        "options": [
+            "TB_ASCII",
+            "TB_ASCII_REPORT"
+        ],
+        "level": "branch",
+        "when": "month_end"
+    },
+    {
+        "stage": "pnl_branch",
+        "type": "batch",
+        "report_id": "pnl_report",
+        "level": "branch",
+        "when": "month_end"
+    },
+    {
+        "stage": "pnl_ascii_branch",
+        "type": "ascii",
+        "ascii_id": "104",
+        "level": "branch",
+        "when": "month_end",
+        "after": "pnl_branch"
+    },
+    {
+        "stage": "pnl_tb_report_and_tb_ascii_branch",
+        "type": "tb",
+        "report_id": "pnl_report",
+        "options": [
+            "TB_ASCII",
+            "TB_ASCII_REPORT"
+        ],
+        "level": "branch",
+        "when": "month_end"
+    },
+    {
+        "stage": "pform_branch",
+        "type": "single",
+        "report_id": "pform_report",
+        "level": "branch",
+        "when": "month_end"
+    },
+    {
+        "stage": "pform_ascii_branch",
+        "type": "ascii",
+        "ascii_id": "105",
+        "level": "branch",
+        "when": "month_end",
+        "after": "pform_branch"
+    },
+    {
+        "stage": "acm_branch",
+        "type": "single",
+        "report_id": "acm_report",
+        "level": "branch",
+        "when": "month_end"
+    },
+    {
+        "stage": "nwsa_bank",
+        "type": "single",
+        "report_id": "nwsa_report",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "nwsa_cwp_bank",
+        "type": "ascii",
+        "ascii_id": "101",
+        "level": "bank",
+        "when": "daily",
+        "after": "nwsa_bank"
+    },
+    {
+        "stage": "nwsa_wk_bank",
+        "type": "ascii",
+        "ascii_id": "102",
+        "level": "bank",
+        "when": "daily",
+        "after": "nwsa_bank"
+    },
+    {
+        "stage": "nwsa_tb_report_and_tb_ascii_bank",
+        "type": "tb",
+        "report_id": "nwsa_report",
+        "options": [
+            "TB_ASCII",
+            "TB_ASCII_REPORT"
+        ],
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "ysa_tb_bank",
+        "type": "tb",
+        "report_id": "ysa_report",
+        "options": [
+            "TB_ASCII_REPORT"
+        ],
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "pnl_tb_bank",
+        "type": "tb",
+        "report_id": "pnl_report",
+        "options": [
+            "TB_ASCII_REPORT"
+        ],
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "f1_int_cap_bank",
+        "type": "single",
+        "report_id": "int_cap",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "ysa_bank",
+        "type": "single",
+        "report_id": "ysa_report",
+        "level": "bank",
+        "when": "month_end"
+    },
+    {
+        "stage": "ysa_ascii_bank",
+        "type": "ascii",
+        "ascii_id": "103",
+        "level": "bank",
+        "when": "month_end",
+        "after": "ysa_bank"
+    },
+    {
+        "stage": "pnl_bank",
+        "type": "single",
+        "report_id": "pnl_report",
+        "level": "bank",
+        "when": "month_end"
+    },
+    {
+        "stage": "pnl_ascii_bank",
+        "type": "ascii",
+        "ascii_id": "104",
+        "level": "bank",
+        "when": "month_end",
+        "after": "pnl_bank"
+    },
+    {
+        "stage": "ysa_report_and_tb_ascii_bank",
+        "type": "tb",
+        "report_id": "ysa_report",
+        "options": [
+            "TB_ASCII",
+            "TB_ASCII_REPORT"
+        ],
+        "level": "bank",
+        "when": "month_end"
+    },
+    {
+        "stage": "pnl_report_and_tb_ascii_bank",
+        "type": "tb",
+        "report_id": "pnl_report",
+        "options": [
+            "TB_ASCII",
+            "TB_ASCII_REPORT"
+        ],
+        "level": "bank",
+        "when": "month_end"
+    },
+    {
+        "stage": "pform_bank",
+        "type": "single",
+        "report_id": "pform_report",
+        "level": "bank",
+        "when": "month_end"
+    },
+    {
+        "stage": "pform_ascii_bank",
+        "type": "ascii",
+        "ascii_id": "105",
+        "level": "bank",
+        "when": "month_end",
+        "after": "pform_bank"
+    },
+    {
+        "stage": "indas_ysa_bank",
+        "type": "single",
+        "report_id": "indas_ysa_report",
+        "level": "bank",
+        "when": "month_end"
+    },
+    {
+        "stage": "indas_pnl_bank",
+        "type": "single",
+        "report_id": "indas_pnl_report",
+        "level": "bank",
+        "when": "month_end"
+    },
+    {
+        "stage": "variance_bank_and_branch",
+        "type": "variance",
+        "level": "bank",
+        "when": "daily",
+        "after": "nwsa_branch",
+        "hdfs_file": "/reports/{date}/nwsa_variance/nwsa_variance_{ddmmyyyy}.psv"
+    },
+    {
+        "stage": "contra_diff_letter_of_credit_bank",
+        "type": "single",
+        "report_id": "contra_diff_letter_of_credit",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_bg_issued_ag_cg_of_fo_bank",
+        "type": "single",
+        "report_id": "contra_bg_issued_ag_cg_of_fo",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_diff_sbi_bills_bank",
+        "type": "single",
+        "report_id": "contra_diff_sbi_bills",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_banker_cheque_diff_bank",
+        "type": "single",
+        "report_id": "contra_banker_cheque_diff",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_diff_bg_bank",
+        "type": "single",
+        "report_id": "contra_diff_bg",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_pfe_derivative_bank",
+        "type": "single",
+        "report_id": "contra_pfe_derivative",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_mtm_derivative_bank",
+        "type": "single",
+        "report_id": "contra_mtm_derivative",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_lc_confirmed_issued_by_fo_bank",
+        "type": "single",
+        "report_id": "contra_lc_confirmed_issued_by_fo",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_loc_lou_bank",
+        "type": "single",
+        "report_id": "contra_loc_lou",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_deaf_bank",
+        "type": "single",
+        "report_id": "contra_deaf",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    },
+    {
+        "stage": "contra_diff_bills_lodged_bank",
+        "type": "single",
+        "report_id": "contra_diff_bills_lodged",
+        "variant":"BANK_LEVEL",
+        "level": "bank",
+        "when": "daily"
+    }
+]
